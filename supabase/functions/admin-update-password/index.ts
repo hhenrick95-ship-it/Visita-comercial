@@ -17,8 +17,12 @@ serve(async (req: Request) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")
+      || Deno.env.get("SUPABASE_SECRET_KEY");
+    if (!supabaseUrl || !supabaseServiceKey) {
+      throw new Error("Configuração interna do servidor ausente. Verifique SUPABASE_URL e a chave secreta do backend.");
+    }
     
     // Get the authorization header to verify the requesting user
     const authHeader = req.headers.get("Authorization");
@@ -26,18 +30,17 @@ serve(async (req: Request) => {
       throw new Error("No authorization header");
     }
 
-    // Create client with user's token to verify they're admin
-    const supabaseClient = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, {
-      global: { headers: { Authorization: authHeader } },
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
     });
-
-    const { data: { user: requestingUser }, error: userError } = await supabaseClient.auth.getUser();
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const { data: { user: requestingUser }, error: userError } = await supabaseAdmin.auth.getUser(token);
     if (userError || !requestingUser) {
       throw new Error("Unauthorized");
     }
 
     // Check if requesting user is admin
-    const { data: roleData, error: roleError } = await supabaseClient
+    const { data: roleData, error: roleError } = await supabaseAdmin
       .from("user_roles")
       .select("role")
       .eq("user_id", requestingUser.id)
@@ -54,12 +57,9 @@ serve(async (req: Request) => {
       throw new Error("Missing userId or newPassword");
     }
 
-    if (newPassword.length < 6) {
-      throw new Error("Password must be at least 6 characters");
+    if (newPassword.length < 8 || !/[A-Za-zÀ-ÿ]/.test(newPassword) || !/\d/.test(newPassword)) {
+      throw new Error("A senha deve ter pelo menos 8 caracteres, contendo letra e número.");
     }
-
-    // Use service role to update password
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
     const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
       password: newPassword,

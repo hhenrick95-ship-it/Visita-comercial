@@ -15,6 +15,22 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Eye, EyeOff, Copy, CheckCircle2 } from "lucide-react";
 
+const getFunctionErrorMessage = async (error: unknown): Promise<string> => {
+  const fallback = error instanceof Error ? error.message : "Falha desconhecida ao alterar a senha";
+  const context = (error as { context?: unknown } | null)?.context;
+  if (!(context instanceof Response)) return fallback;
+  try {
+    const payload = await context.clone().json() as { error?: string; message?: string };
+    return payload.error || payload.message || fallback;
+  } catch {
+    try {
+      return (await context.clone().text()) || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+};
+
 interface ChangePasswordDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,8 +79,13 @@ export function ChangePasswordDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (newPassword.length < 6) {
-      toast.error("A senha deve ter pelo menos 6 caracteres");
+    if (newPassword.length < 8) {
+      toast.error("A senha deve ter pelo menos 8 caracteres");
+      return;
+    }
+
+    if (!/[A-Za-zÀ-ÿ]/.test(newPassword) || !/\d/.test(newPassword)) {
+      toast.error("A senha deve conter pelo menos uma letra e um número");
       return;
     }
 
@@ -79,13 +100,12 @@ export function ChangePasswordDialog({
         body: { userId, newPassword },
       });
 
-      // functions.invoke returns the parsed body in `data` even on non-2xx
       const data: any = response.data;
+      if (response.error) {
+        throw new Error(await getFunctionErrorMessage(response.error));
+      }
       if (data?.error) {
         throw new Error(data.error);
-      }
-      if (response.error) {
-        throw new Error(response.error.message);
       }
 
       setSavedPassword(newPassword);
@@ -153,7 +173,7 @@ export function ChangePasswordDialog({
                     type={showPassword ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder="Mínimo 8 caracteres, com letra e número"
                     required
                   />
                   <Button
